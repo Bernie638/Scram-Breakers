@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Reactor Trip Breaker System</title>
+<style>
+  :root {
+    --bg: #060b11;
+    --panel: #0b1522;
+    --border: #1a3050;
+    --green: #00e676;
+    --red: #ff1744;
+    --amber: #ffab00;
+    --blue: #40c4ff;
+    --dim: #1e2e3e;
+    --text: #b0bec5;
+    --text-dim: #546e7a;
+    --font: 'Courier New', monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font); padding: 12px; }
+  h1 { text-align:center; font-size:.85rem; letter-spacing:.18em; color:var(--blue); text-transform:uppercase; margin-bottom:2px; }
+  .subtitle { text-align:center; font-size:.6rem; color:var(--text-dim); letter-spacing:.1em; margin-bottom:10px; }
+
+  .top-bar { display:flex; gap:7px; justify-content:center; flex-wrap:wrap; margin-bottom:10px; }
+  .ctrl-box { background:var(--panel); border:1px solid var(--border); border-radius:5px; padding:6px 11px; display:flex; flex-direction:column; gap:5px; align-items:center; }
+  .box-label { font-size:.56rem; color:var(--text-dim); text-transform:uppercase; letter-spacing:.1em; }
+  .btn-row { display:flex; gap:5px; }
+  button { background:#111e2e; border:1px solid var(--border); color:var(--text); font-family:var(--font); font-size:.62rem; padding:4px 8px; border-radius:3px; cursor:pointer; transition:all .12s; }
+  button:hover { background:#1c2f45; }
+  .btn-green { border-color:var(--green); color:var(--green); background:#001a08; }
+  .btn-red   { border-color:var(--red);   color:var(--red);   background:#1a0008; }
+  .btn-amber { border-color:var(--amber); color:var(--amber); background:#1a1000; }
+  .btn-blue  { border-color:var(--blue);  color:var(--blue);  background:#001a2a; }
+
+  .status-bar { max-width:960px; margin:0 auto 10px; display:grid; grid-template-columns:repeat(4,1fr) 1.2fr; gap:7px; }
+  .status-box { background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:5px 8px; text-align:center; }
+  .sb-label { font-size:.52rem; color:var(--text-dim); text-transform:uppercase; letter-spacing:.08em; }
+  .sb-val   { font-size:.68rem; font-weight:bold; margin-top:2px; }
+  .scram-box { background:var(--panel); border:2px solid var(--dim); border-radius:4px; padding:5px 8px; text-align:center; transition:all .25s; }
+  .scram-box.active { border-color:var(--red); box-shadow:0 0 18px rgba(255,23,68,.5); }
+
+  canvas { display:block; margin:0 auto; cursor:pointer; }
+
+  .info { max-width:960px; margin:10px auto 0; background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:8px 14px; font-size:.6rem; color:var(--text-dim); line-height:1.85; }
+  .info b { color:var(--blue); }
+  .ired { color:var(--red); } .iamb { color:var(--amber); } .igrn { color:var(--green); }
+
+  .legend { max-width:960px; margin:7px auto 0; display:flex; gap:14px; justify-content:center; flex-wrap:wrap; font-size:.58rem; color:var(--text-dim); }
+  .leg { display:flex; align-items:center; gap:5px; }
+  .leg-sq { width:10px; height:10px; border-radius:2px; border:1px solid; }
+  .leg-wire { width:28px; height:4px; border-radius:2px; }
+
+  .ctx-menu { position:fixed; background:#0d1828; border:1px solid var(--border); border-radius:5px; z-index:1000; box-shadow:0 4px 20px rgba(0,0,0,.7); display:none; min-width:195px; }
+  .ctx-menu.show { display:block; }
+  .ctx-header { padding:5px 14px 4px; font-size:.55rem; color:var(--text-dim); text-transform:uppercase; letter-spacing:.1em; background:#0a1220; border-bottom:1px solid var(--border); }
+  .ctx-item { padding:7px 14px; font-size:.65rem; cursor:pointer; transition:background .1s; display:flex; align-items:center; gap:8px; }
+  .ctx-item:hover { background:#1a2f45; }
+  .ctx-item.ok { color:var(--green); } .ctx-item.danger { color:var(--red); } .ctx-item.warn { color:var(--amber); } .ctx-item.info { color:var(--blue); }
+  .ctx-div { height:1px; background:var(--border); }
+</style>
+</head>
+<body>
+
+<h1>Reactor Trip Breaker System</h1>
+<p class="subtitle">Rod Drive Power Supply → Group 1 → Group 2 → Control Rod Drive &nbsp;·&nbsp; Click any breaker &nbsp;·&nbsp; Training Aid Only</p>
+
+<div class="top-bar">
+  <div class="ctrl-box" style="min-width:205px">
+    <div class="box-label">Scram Signal (RPS Output)</div>
+    <div class="btn-row">
+      <button id="btn-no-scram" class="btn-green" onclick="setScram(false)">No Scram</button>
+      <button id="btn-scram" onclick="setScram(true)">⚠ SCRAM REQUEST</button>
+    </div>
+  </div>
+  <div class="ctrl-box">
+    <div class="box-label">Division A (A1 + A2)</div>
+    <div class="btn-row">
+      <button onclick="failDiv('A','fail-open')" class="btn-red">Fail→Trip</button>
+      <button onclick="failDiv('A','fail-closed')" class="btn-amber">Fail→No-Trip</button>
+      <button onclick="resetDiv('A')" class="btn-blue">Reset</button>
+    </div>
+  </div>
+  <div class="ctrl-box">
+    <div class="box-label">Division B (B1 + B2)</div>
+    <div class="btn-row">
+      <button onclick="failDiv('B','fail-open')" class="btn-red">Fail→Trip</button>
+      <button onclick="failDiv('B','fail-closed')" class="btn-amber">Fail→No-Trip</button>
+      <button onclick="resetDiv('B')" class="btn-blue">Reset</button>
+    </div>
+  </div>
+  <div class="ctrl-box">
+    <div class="box-label">Division C (C1 + C2)</div>
+    <div class="btn-row">
+      <button onclick="failDiv('C','fail-open')" class="btn-red">Fail→Trip</button>
+      <button onclick="failDiv('C','fail-closed')" class="btn-amber">Fail→No-Trip</button>
+      <button onclick="resetDiv('C')" class="btn-blue">Reset</button>
+    </div>
+  </div>
+  <div class="ctrl-box">
+    <div class="box-label">Division D (D1 + D2)</div>
+    <div class="btn-row">
+      <button onclick="failDiv('D','fail-open')" class="btn-red">Fail→Trip</button>
+      <button onclick="failDiv('D','fail-closed')" class="btn-amber">Fail→No-Trip</button>
+      <button onclick="resetDiv('D')" class="btn-blue">Reset</button>
+    </div>
+  </div>
+</div>
+
+<div class="status-bar">
+  <div class="status-box"><div class="sb-label">Division A</div><div class="sb-val" id="st-A">—</div></div>
+  <div class="status-box"><div class="sb-label">Division B</div><div class="sb-val" id="st-B">—</div></div>
+  <div class="status-box"><div class="sb-label">Division C</div><div class="sb-val" id="st-C">—</div></div>
+  <div class="status-box"><div class="sb-label">Division D</div><div class="sb-val" id="st-D">—</div></div>
+  <div class="scram-box" id="scram-box">
+    <div class="sb-label">Reactor Trip</div>
+    <div class="sb-val" id="scram-state">NO TRIP</div>
+  </div>
+</div>
+
+<canvas id="cvs"></canvas>
+
+<div class="ctx-menu" id="ctx-menu">
+  <div class="ctx-header" id="ctx-title">Breaker Options</div>
+  <div class="ctx-item ok"     onclick="ctxAction('normal')">◉ Normal — follows scram signal</div>
+  <div class="ctx-div"></div>
+  <div class="ctx-item danger" onclick="ctxAction('fail-open')">✕ Fail OPEN — spurious open</div>
+  <div class="ctx-item warn"   onclick="ctxAction('fail-closed')">⊠ Fail CLOSED — won't open</div>
+  <div class="ctx-div"></div>
+  <div class="ctx-item info"   onclick="ctxAction('close')">✕ Close</div>
+</div>
+
+
+
+<div class="legend">
+  <div class="leg"><div class="leg-sq" style="background:#001a08;border-color:#00e676"></div>Closed</div>
+  <div class="leg"><div class="leg-sq" style="background:#0d1520;border-color:#37474f"></div>Open</div>
+  <div class="leg"><div class="leg-sq" style="background:#1a0008;border-color:#ff1744"></div>Fail-Open</div>
+  <div class="leg"><div class="leg-sq" style="background:#1a1000;border-color:#ffab00"></div>Fail-Closed</div>
+  <div class="leg"><div class="leg-wire" style="background:#00e676;box-shadow:0 0 5px #00e676"></div>Live / Energized</div>
+  <div class="leg"><div class="leg-wire" style="background:#1e2e3e"></div>Dead / De-energized</div>
+  <div class="leg"><div style="width:9px;height:9px;border-radius:50%;background:#42a5f5;display:inline-block"></div>Div A</div>
+  <div class="leg"><div style="width:9px;height:9px;border-radius:50%;background:#66bb6a;display:inline-block"></div>Div B</div>
+  <div class="leg"><div style="width:9px;height:9px;border-radius:50%;background:#ce93d8;display:inline-block"></div>Div C</div>
+  <div class="leg"><div style="width:9px;height:9px;border-radius:50%;background:#ef6c00;display:inline-block"></div>Div D</div>
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────
+let scramRequest = false;
+let breakers = {
+  1: { A:'normal', B:'normal', C:'normal', D:'normal' },
+  2: { A:'normal', B:'normal', C:'normal', D:'normal' }
+};
+let ctxTarget = null;
+
+// Division colors
+const DIV_COLOR = { A:'#42a5f5', B:'#66bb6a', C:'#ce93d8', D:'#ef6c00' };
+
+// ── Logic ──────────────────────────────────────────────────
+function brkOpen(g, d) {
+  const m = breakers[g][d];
+  if (m === 'fail-open')   return true;
+  if (m === 'fail-closed') return false;
+  return scramRequest;
+}
+// Path broken = any series breaker open
+// G1 P1: A1·B1   G1 P2: C1·D1
+// G2 P3: A2·C2   G2 P4: B2·D2
+function pathBroken(p) {
+  if (p===1) return brkOpen(1,'A') || brkOpen(1,'B');
+  if (p===2) return brkOpen(1,'C') || brkOpen(1,'D');
+  if (p===3) return brkOpen(2,'A') || brkOpen(2,'C');
+  if (p===4) return brkOpen(2,'B') || brkOpen(2,'D');
+}
+function g1Dead() { return pathBroken(1) && pathBroken(2); }
+function g2Dead() { return pathBroken(3) && pathBroken(4); }
+function circDead() { return g1Dead() || g2Dead(); }
+
+// ── Canvas setup ──────────────────────────────────────────
+const cvs = document.getElementById('cvs');
+const ctx = cvs.getContext('2d');
+
+// We'll size the canvas to fill available width up to 960px
+const MAX_W = 960, H = 480;
+let W = Math.min(MAX_W, window.innerWidth - 28);
+cvs.width = W; cvs.height = H;
+cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
+
+// Layout constants (will scale with W)
+// Key x positions as fractions of W
+// PS=power supply, G1L=group1 left split, BRK positions, G1R=group1 right join, MID, G2L, G2R, CRDM
+function layout() {
+  const psW = W*0.10, psH = H*0.22;
+  const psX  = psW/2 + 4;              // PS box center x (flush left with margin)
+  const g1l  = psX + psW/2 + W*0.04;  // group1 left split x (wire starts here)
+  const g1r  = W*0.50;
+  const g2l  = W*0.57;
+  const g2r  = W*0.875;
+  const crW  = W*0.09,  crH = H*0.22;
+  const crX  = g2r + W*0.04 + crW/2;  // CRDM box center x
+
+  const topY = H*0.27;
+  const botY = H*0.73;
+  const midY = H/2;
+
+  const bw = W*0.10, bh = H*0.20;
+
+  const a1x = W*0.255, b1x = W*0.385;
+  const c1x = W*0.255, d1x = W*0.385;
+  const a2x = W*0.645, c2x = W*0.775;
+  const b2x = W*0.645, d2x = W*0.775;
+
+  return { psX, psW, psH, g1l, g1r, g2l, g2r, crX, crW, crH,
+           topY, botY, midY, bw, bh,
+           a1x, b1x, c1x, d1x, a2x, c2x, b2x, d2x };
+}
+
+// ── Drawing helpers ───────────────────────────────────────
+const WIRE_W   = 4;
+const WIRE_GAP = 6; // gap in wire for open breaker
+
+function wireColor(live) {
+  return live ? '#00e676' : '#1e3040';
+}
+
+function drawWire(x1, y1, x2, y2, live) {
+  const c = wireColor(live);
+  ctx.save();
+  ctx.strokeStyle = c;
+  ctx.lineWidth = WIRE_W;
+  ctx.lineCap = 'round';
+  if (live) {
+    ctx.shadowColor = '#00e676';
+    ctx.shadowBlur = 8;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDot(x, y, live) {
+  ctx.save();
+  ctx.fillStyle = wireColor(live);
+  if (live) { ctx.shadowColor = '#00e676'; ctx.shadowBlur = 10; }
+  ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function brkStyle(g, d) {
+  const mode = breakers[g][d];
+  const open = brkOpen(g, d);
+  if (mode === 'fail-open')   return { fill:'#1a0008', stroke:'#ff1744', txt:'#ff1744', lbl:'FAIL-OPEN',  glow:false };
+  if (mode === 'fail-closed') return { fill:'#1a1000', stroke:'#ffab00', txt:'#ffab00', lbl:'FAIL-CLSD',  glow:false };
+  if (open)  return { fill:'#0a1520', stroke:'#37474f', txt:'#37474f', lbl:'OPEN',      glow:false };
+  return           { fill:'#001a08', stroke:'#00e676', txt:'#00e676', lbl:'CLOSED',    glow:true  };
+}
+
+function drawBreaker(g, d, cx, cy, bw, bh, label, sublabel) {
+  const s = brkStyle(g, d);
+  const x = cx - bw/2, y = cy - bh/2;
+
+  ctx.save();
+  if (s.glow) { ctx.shadowColor = '#00e676'; ctx.shadowBlur = 14; }
+  // Box
+  ctx.fillStyle = s.fill;
+  ctx.strokeStyle = s.stroke;
+  ctx.lineWidth = 2.5;
+  roundRect(x, y, bw, bh, 8);
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // Division color dot
+  ctx.save();
+  ctx.fillStyle = DIV_COLOR[d];
+  ctx.beginPath(); ctx.arc(cx, cy + bh/2 - 10, 5, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+
+  // Text
+  ctx.save();
+  ctx.fillStyle = s.txt;
+  ctx.font = `bold ${Math.round(bw*0.24)}px Courier New`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, cy - bh*0.12);
+  ctx.font = `${Math.round(bw*0.16)}px Courier New`;
+  ctx.fillText(`DIV ${d}`, cx, cy + bh*0.1);
+  ctx.fillStyle = s.glow ? '#546e7a' : s.txt;
+  ctx.font = `${Math.round(bw*0.15)}px Courier New`;
+  ctx.fillText(s.lbl, cx, cy + bh*0.28);
+  ctx.restore();
+
+  // Open breaker schematic symbol (gap in wire)
+  drawBreakerSymbol(g, d, cx, cy, bw, bh);
+}
+
+function drawBreakerSymbol(g, d, cx, cy, bw, bh) {
+  // Small contact symbol in top part of breaker
+  const open = brkOpen(g, d);
+  const mode = breakers[g][d];
+  const symY = cy - bh*0.35;
+  const symX1 = cx - bw*0.28, symX2 = cx + bw*0.28;
+  const symMid = cx;
+  ctx.save();
+  ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  if (!open && mode !== 'fail-open') {
+    // Closed: straight line through
+    ctx.strokeStyle = '#00e676';
+    ctx.shadowColor = '#00e676'; ctx.shadowBlur = 6;
+    ctx.beginPath(); ctx.moveTo(symX1, symY); ctx.lineTo(symX2, symY); ctx.stroke();
+  } else {
+    // Open: left segment + angled blade
+    const col = mode === 'fail-open' ? '#ff1744' : mode === 'fail-closed' ? '#ffab00' : '#37474f';
+    ctx.strokeStyle = col;
+    // left stub
+    ctx.beginPath(); ctx.moveTo(symX1, symY); ctx.lineTo(symMid - bw*0.06, symY); ctx.stroke();
+    // right stub
+    ctx.beginPath(); ctx.moveTo(symMid + bw*0.06, symY); ctx.lineTo(symX2, symY); ctx.stroke();
+    // blade (angled up)
+    ctx.beginPath(); ctx.moveTo(symMid - bw*0.06, symY); ctx.lineTo(symMid + bw*0.06, symY - bh*0.18); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.lineTo(x+w-r, y); ctx.quadraticCurveTo(x+w, y, x+w, y+r);
+  ctx.lineTo(x+w, y+h-r); ctx.quadraticCurveTo(x+w, y+h, x+w-r, y+h);
+  ctx.lineTo(x+r, y+h); ctx.quadraticCurveTo(x, y+h, x, y+h-r);
+  ctx.lineTo(x, y+r); ctx.quadraticCurveTo(x, y, x+r, y);
+  ctx.closePath();
+}
+
+function drawBox(x, y, w, h, fill, stroke, glowColor, r=6) {
+  ctx.save();
+  if (glowColor) { ctx.shadowColor = glowColor; ctx.shadowBlur = 12; }
+  ctx.fillStyle = fill; ctx.strokeStyle = stroke; ctx.lineWidth = 2;
+  roundRect(x-w/2, y-h/2, w, h, r);
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+function label(text, x, y, color, size, bold=false, align='center') {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.font = `${bold?'bold ':''} ${size}px Courier New`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+// ── Wire liveness model ───────────────────────────────────
+function wireStates() {
+  const a1c = !brkOpen(1,'A'), b1c = !brkOpen(1,'B');
+  const c1c = !brkOpen(1,'C'), d1c = !brkOpen(1,'D');
+  const a2c = !brkOpen(2,'A'), c2c = !brkOpen(2,'C');
+  const b2c = !brkOpen(2,'B'), d2c = !brkOpen(2,'D');
+  const p1 = !pathBroken(1), p2 = !pathBroken(2);
+  const p3 = !pathBroken(3), p4 = !pathBroken(4);
+  const g1a = !g1Dead(), g2a = !g2Dead();
+  const out = !circDead();
+
+  return {
+    // Input → G1 split
+    in:        true,
+    g1splitT:  true,
+    g1splitB:  true,
+    // G1 top (A1·B1)
+    g1t_in:    true,       // → A1
+    g1t_ab:    a1c,        // A1 → B1
+    g1t_out:   p1,         // B1 → G1 right
+    // G1 bottom (C1·D1)
+    g1b_in:    true,       // → C1
+    g1b_cd:    c1c,        // C1 → D1
+    g1b_out:   p2,         // D1 → G1 right
+    // G1 join → mid
+    g1joinT:   p1,
+    g1joinB:   p2,
+    midSpine:  g1a,
+    // G2 split
+    g2splitT:  g1a,
+    g2splitB:  g1a,
+    // G2 top (A2·C2)
+    g2t_in:    g1a,
+    g2t_ac:    g1a && a2c,
+    g2t_out:   g1a && p3,
+    // G2 bottom (B2·D2)
+    g2b_in:    g1a,
+    g2b_bd:    g1a && b2c,
+    g2b_out:   g1a && p4,
+    // G2 join → CRDM
+    g2joinT:   g1a && p3,
+    g2joinB:   g1a && p4,
+    outSpine:  out,
+  };
+}
+
+// ── Main draw ─────────────────────────────────────────────
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#060b11';
+  ctx.fillRect(0, 0, W, H);
+
+  const L = layout();
+  const ws = wireStates();
+  const g1a = !g1Dead(), out = !circDead();
+
+  // ── Group boundary boxes ──
+  ctx.save();
+  ctx.strokeStyle = '#1a3050'; ctx.lineWidth = 1.2;
+  ctx.setLineDash([5,3]);
+  roundRect(L.g1l - W*0.02, H*0.1, L.g1r - L.g1l + W*0.04, H*0.8, 10);
+  ctx.stroke();
+  roundRect(L.g2l - W*0.02, H*0.1, L.g2r - L.g2l + W*0.04, H*0.8, 10);
+  ctx.stroke();
+  ctx.restore();
+
+  // Group labels
+  label('GROUP 1', (L.g1l+L.g1r)/2, H*0.07, '#40c4ff', 15, true);
+  label('A1·B1 (top)  C1·D1 (bottom)', (L.g1l+L.g1r)/2, H*0.135, '#546e7a', 11);
+  label('GROUP 2', (L.g2l+L.g2r)/2, H*0.07, '#40c4ff', 15, true);
+  label('A2·C2 (top)  B2·D2 (bottom)', (L.g2l+L.g2r)/2, H*0.135, '#546e7a', 11);
+
+  // ── Power supply box ──
+  drawBox(L.psX, L.midY, L.psW, L.psH, '#0b1522', '#1a3050', null);
+  label('ROD DRIVE', L.psX, L.midY - 16, '#40c4ff', 10);
+  label('POWER',     L.psX, L.midY,      '#40c4ff', 10);
+  label('SUPPLY',    L.psX, L.midY + 16, '#40c4ff', 10);
+
+  // ── CRDM box ──
+  const crAlive = out;
+  drawBox(L.crX, L.midY, L.crW, L.crH,
+    crAlive ? '#001a08' : '#1a0008',
+    crAlive ? '#00e676' : '#ff1744',
+    crAlive ? '#00e676' : null);
+  const crCol = crAlive ? '#00e676' : '#ff3060';
+  label('CONTROL',                       L.crX, L.midY - 18, crCol, 10);
+  label('ROD DRIVE',                     L.crX, L.midY - 4,  crCol, 10);
+  label(crAlive ? 'POWERED' : 'DE-ENRG', L.crX, L.midY + 12, crCol, 10, true);
+
+  // midpoint: plain wire only (no box)
+
+  // ── Wires ── draw before breakers so breakers sit on top
+
+  // Input wire: PS right edge → G1 split x
+  drawWire(L.psX + L.psW/2, L.midY, L.g1l, L.midY, ws.in);
+
+  // G1 split verticals
+  drawWire(L.g1l, L.midY, L.g1l, L.topY, ws.g1splitT);
+  drawWire(L.g1l, L.midY, L.g1l, L.botY, ws.g1splitB);
+
+  // G1 top path
+  drawWire(L.g1l, L.topY, L.a1x - L.bw/2, L.topY, ws.g1t_in);
+  drawWire(L.a1x + L.bw/2, L.topY, L.b1x - L.bw/2, L.topY, ws.g1t_ab);
+  drawWire(L.b1x + L.bw/2, L.topY, L.g1r, L.topY, ws.g1t_out);
+
+  // G1 bottom path
+  drawWire(L.g1l, L.botY, L.c1x - L.bw/2, L.botY, ws.g1b_in);
+  drawWire(L.c1x + L.bw/2, L.botY, L.d1x - L.bw/2, L.botY, ws.g1b_cd);
+  drawWire(L.d1x + L.bw/2, L.botY, L.g1r, L.botY, ws.g1b_out);
+
+  // G1 join verticals → midpoint
+  drawWire(L.g1r, L.topY, L.g1r, L.midY, ws.g1joinT);
+  drawWire(L.g1r, L.botY, L.g1r, L.midY, ws.g1joinB);
+  // G1 join → G2 split: direct wire (no midpoint box)
+  drawWire(L.g1r, L.midY, L.g2l, L.midY, ws.midSpine);
+
+  // G2 split verticals
+  drawWire(L.g2l, L.midY, L.g2l, L.topY, ws.g2splitT);
+  drawWire(L.g2l, L.midY, L.g2l, L.botY, ws.g2splitB);
+
+  // G2 top path (A2·C2)
+  drawWire(L.g2l, L.topY, L.a2x - L.bw/2, L.topY, ws.g2t_in);
+  drawWire(L.a2x + L.bw/2, L.topY, L.c2x - L.bw/2, L.topY, ws.g2t_ac);
+  drawWire(L.c2x + L.bw/2, L.topY, L.g2r, L.topY, ws.g2t_out);
+
+  // G2 bottom path (B2·D2)
+  drawWire(L.g2l, L.botY, L.b2x - L.bw/2, L.botY, ws.g2b_in);
+  drawWire(L.b2x + L.bw/2, L.botY, L.d2x - L.bw/2, L.botY, ws.g2b_bd);
+  drawWire(L.d2x + L.bw/2, L.botY, L.g2r, L.botY, ws.g2b_out);
+
+  // G2 join verticals → CRDM
+  drawWire(L.g2r, L.topY, L.g2r, L.midY, ws.g2joinT);
+  drawWire(L.g2r, L.botY, L.g2r, L.midY, ws.g2joinB);
+  drawWire(L.g2r, L.midY, L.crX - L.crW/2, L.midY, ws.outSpine);
+
+  // Junction dots
+  drawDot(L.g1l, L.midY, ws.in);
+  drawDot(L.g1r, L.midY, ws.g1joinT || ws.g1joinB);
+  drawDot(L.g2l, L.midY, ws.midSpine);
+  drawDot(L.g2r, L.midY, ws.g2joinT || ws.g2joinB);
+
+  // ── Breakers ──
+  drawBreaker(1,'A', L.a1x, L.topY, L.bw, L.bh, 'A1', 'DIV A');
+  drawBreaker(1,'B', L.b1x, L.topY, L.bw, L.bh, 'B1', 'DIV B');
+  drawBreaker(1,'C', L.c1x, L.botY, L.bw, L.bh, 'C1', 'DIV C');
+  drawBreaker(1,'D', L.d1x, L.botY, L.bw, L.bh, 'D1', 'DIV D');
+  drawBreaker(2,'A', L.a2x, L.topY, L.bw, L.bh, 'A2', 'DIV A');
+  drawBreaker(2,'C', L.c2x, L.topY, L.bw, L.bh, 'C2', 'DIV C');
+  drawBreaker(2,'B', L.b2x, L.botY, L.bw, L.bh, 'B2', 'DIV B');
+  drawBreaker(2,'D', L.d2x, L.botY, L.bw, L.bh, 'D2', 'DIV D');
+
+  // ── Scram flash ──
+  if (circDead()) {
+    ctx.save();
+    ctx.globalAlpha = 0.5 + 0.5*Math.sin(Date.now()/250);
+    ctx.fillStyle = '#ff1744';
+    ctx.font = 'bold 15px Courier New';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#ff1744'; ctx.shadowBlur = 16;
+    ctx.fillText('⚠  CIRCUIT INTERRUPTED — RODS INSERTING  ⚠', W/2, H*0.92);
+    ctx.restore();
+    requestAnimationFrame(draw);
+  }
+
+  // Path labels
+  label('PATH 1 →', (L.g1l + L.g1r)/2, L.topY - L.bh/2 - 14, '#2a4060', 10);
+  label('PATH 2 →', (L.g1l + L.g1r)/2, L.botY + L.bh/2 + 16, '#2a4060', 10);
+  label('PATH 3 →', (L.g2l + L.g2r)/2, L.topY - L.bh/2 - 14, '#2a4060', 10);
+  label('PATH 4 →', (L.g2l + L.g2r)/2, L.botY + L.bh/2 + 16, '#2a4060', 10);
+}
+
+// ── Click detection ───────────────────────────────────────
+// Store breaker hit regions
+function getBreakerRects() {
+  const L = layout();
+  return [
+    { g:1, d:'A', cx:L.a1x, cy:L.topY },
+    { g:1, d:'B', cx:L.b1x, cy:L.topY },
+    { g:1, d:'C', cx:L.c1x, cy:L.botY },
+    { g:1, d:'D', cx:L.d1x, cy:L.botY },
+    { g:2, d:'A', cx:L.a2x, cy:L.topY },
+    { g:2, d:'C', cx:L.c2x, cy:L.topY },
+    { g:2, d:'B', cx:L.b2x, cy:L.botY },
+    { g:2, d:'D', cx:L.d2x, cy:L.botY },
+  ].map(b => ({ ...b, bw: L.bw, bh: L.bh }));
+}
+
+const BRK_NAMES = {
+  '1A':'A1 (Div A, Group 1)','1B':'B1 (Div B, Group 1)',
+  '1C':'C1 (Div C, Group 1)','1D':'D1 (Div D, Group 1)',
+  '2A':'A2 (Div A, Group 2)','2C':'C2 (Div C, Group 2)',
+  '2B':'B2 (Div B, Group 2)','2D':'D2 (Div D, Group 2)'
+};
+
+cvs.addEventListener('click', e => {
+  const rect = cvs.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  for (const b of getBreakerRects()) {
+    if (mx >= b.cx - b.bw/2 && mx <= b.cx + b.bw/2 &&
+        my >= b.cy - b.bh/2 && my <= b.cy + b.bh/2) {
+      ctxTarget = { grp: b.g, div: b.d };
+      const key = b.g + b.d;
+      document.getElementById('ctx-title').textContent = 'RTB ' + (BRK_NAMES[key]||key);
+      const menu = document.getElementById('ctx-menu');
+      menu.className = 'ctx-menu show';
+      menu.style.left = Math.min(e.clientX, window.innerWidth-210)+'px';
+      menu.style.top  = Math.min(e.clientY, window.innerHeight-140)+'px';
+      return;
+    }
+  }
+});
+
+document.addEventListener('click', () => {
+  document.getElementById('ctx-menu').className = 'ctx-menu';
+  ctxTarget = null;
+});
+
+// ── Controls ──────────────────────────────────────────────
+function setScram(v) {
+  scramRequest = v;
+  document.getElementById('btn-scram').className    = v ? 'btn-red' : '';
+  document.getElementById('btn-no-scram').className = v ? '' : 'btn-green';
+  renderAll();
+}
+
+function failDiv(div, mode) {
+  breakers[1][div] = mode;
+  breakers[2][div] = mode;
+  renderAll();
+}
+
+function resetDiv(div) {
+  breakers[1][div] = 'normal';
+  breakers[2][div] = 'normal';
+  renderAll();
+}
+
+function ctxAction(action) {
+  if (ctxTarget && action !== 'close') {
+    breakers[ctxTarget.grp][ctxTarget.div] = action;
+    renderAll();
+  }
+  document.getElementById('ctx-menu').className = 'ctx-menu';
+  ctxTarget = null;
+}
+
+function renderAll() {
+  draw();
+  // Status bar
+  ['A','B','C','D'].forEach(d => {
+    const el = document.getElementById('st-'+d);
+    const m1 = breakers[1][d], m2 = breakers[2][d];
+    if (m1==='fail-open'||m2==='fail-open')       { el.textContent='FAIL-OPEN'; el.style.color='var(--red)'; }
+    else if (m1==='fail-closed'||m2==='fail-closed'){ el.textContent='FAIL-CLSD'; el.style.color='var(--amber)'; }
+    else if (scramRequest)                          { el.textContent='BOTH OPEN'; el.style.color='var(--text)'; }
+    else                                            { el.textContent='BOTH CLOSED'; el.style.color='var(--text-dim)'; }
+  });
+  const scrammed = circDead();
+  const sb = document.getElementById('scram-box');
+  const ss = document.getElementById('scram-state');
+  if (scrammed) {
+    sb.className='scram-box active'; ss.textContent='⚠ REACTOR SCRAM'; ss.style.color='var(--red)';
+  } else if (scramRequest) {
+    sb.className='scram-box'; ss.textContent='SIG / NO SCRAM'; ss.style.color='var(--amber)';
+  } else {
+    sb.className='scram-box'; ss.textContent='NO TRIP'; ss.style.color='var(--green)';
+  }
+}
+
+renderAll();
+</script>
+</body>
+</html>
